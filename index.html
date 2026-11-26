@@ -735,6 +735,7 @@ body.embed-compact{zoom:0.8;height:125vh;}
   <div class="eqp-bar">
     <span>👁 Visão:</span>
     <button class="eqp-btn" data-p="mes" onclick="setEqPeriodo('mes')">📅 Mês atual</button>
+    <button class="eqp-btn" data-p="passado" onclick="setEqPeriodo('passado')">⏪ Mês passado</button>
     <button class="eqp-btn" data-p="tudo" onclick="setEqPeriodo('tudo')">🗂 Todo o período</button>
     <span class="eqp-note" id="eqp-note"></span>
   </div>
@@ -1327,15 +1328,20 @@ function taskIsDone(t){
   return DONE_STATUS.indexOf((t.status&&t.status.status||'').toLowerCase().trim())>=0;
 }
 function taskDoneTs(t){ return parseInt(t.date_done||t.date_closed||t.date_updated||0)||0; }
-// Período atual = tarefas abertas + tarefas concluídas neste mês
-function taskInPeriod(t){
-  if(!taskIsDone(t)) return true;
-  var ini=new Date(); ini.setDate(1); ini.setHours(0,0,0,0);
-  return taskDoneTs(t)>=ini.getTime();
-}
+// Período atual = tarefas abertas + concluídas do cronograma deste mês.
+// Concluída só conta no mês se foi CRIADA a partir do dia 1 (cronograma do mês) e concluída neste mês.
+// O que veio do cronograma do mês anterior e foi finalizado agora não entra na conta do mês.
+function inicioMesTs(){ var ini=new Date(); ini.setDate(1); ini.setHours(0,0,0,0); return ini.getTime(); }
+function taskCreatedTs(t){ return parseInt(t.date_created||0)||0; }
+function inicioMesLabel(){ var d=new Date(inicioMesTs()); return ('0'+d.getDate()).slice(-2)+'/'+('0'+(d.getMonth()+1)).slice(-2); }
+function inicioMesPassadoTs(){ var d=new Date(inicioMesTs()); d.setMonth(d.getMonth()-1); return d.getTime(); }
+function nomeMes(ts){ return MESES_NOME[new Date(ts).getMonth()+1]; }
+// Ciclo = mês em que a tarefa foi criada (cronograma). Abertas e concluídas, não importa quando foi concluída.
+function taskInPeriod(t){ return taskCreatedTs(t)>=inicioMesTs(); }
+function taskInPassado(t){ var c=taskCreatedTs(t); return c>=inicioMesPassadoTs() && c<inicioMesTs(); }
 // Visão da aba Equipe: 'mes' (abertas + concluídas no mês) ou 'tudo' (todo o histórico do ClickUp)
-var EQ_PERIODO = (function(){ try{ return localStorage.getItem('eq_periodo_ui')==='tudo' ? 'tudo' : 'mes'; }catch(e){ return 'mes'; } })();
-function eqNaVisao(t){ return EQ_PERIODO==='tudo' ? true : taskInPeriod(t); }
+var EQ_PERIODO = (function(){ try{ var v=localStorage.getItem('eq_periodo_ui'); return (v==='tudo'||v==='passado') ? v : 'mes'; }catch(e){ return 'mes'; } })();
+function eqNaVisao(t){ return EQ_PERIODO==='tudo' ? true : EQ_PERIODO==='passado' ? taskInPassado(t) : taskInPeriod(t); }
 function aplicarPeriodoEq(){
   ALL_TASKS = (RAW_TASKS||[]).filter(eqNaVisao);
   Object.keys(MEMBERS).forEach(function(id){
@@ -1343,15 +1349,19 @@ function aplicarPeriodoEq(){
     m.tasks = m.all.filter(eqNaVisao);
     m.done = m.tasks.filter(taskIsDone).length;
   });
-  var tudo = EQ_PERIODO==='tudo';
+  var tudo = EQ_PERIODO==='tudo', pas = EQ_PERIODO==='passado';
   var set = function(id, t){ var e = document.getElementById(id); if(e) e.textContent = t; };
-  set('k-done-s', tudo ? 'em todo o período' : 'neste mês');
-  set('prog-sub', tudo ? 'todo o período' : 'período atual');
-  set('eqp-note', tudo ? 'tudo que está no ClickUp, concluído ou não' : 'abertas + concluídas neste mês');
+  var mPas = nomeMes(inicioMesPassadoTs()), mAt = nomeMes(inicioMesTs());
+  set('k-done-s', tudo ? 'em todo o período' : pas ? 'do cronograma de '+mPas.toLowerCase() : 'do cronograma de '+mAt.toLowerCase());
+  set('prog-sub', tudo ? 'todo o período' : pas ? 'ciclo de '+mPas.toLowerCase() : 'ciclo de '+mAt.toLowerCase());
+  set('eqp-note', tudo ? 'tudo que está no ClickUp, concluído ou não'
+    : pas ? 'ciclo de '+mPas.toLowerCase()+' — tarefas criadas em '+mPas.toLowerCase()+', abertas + concluídas (mesmo se terminadas em '+mAt.toLowerCase()+')'
+    : 'ciclo de '+mAt.toLowerCase()+' — tarefas criadas desde '+inicioMesLabel()+', abertas + concluídas');
+  var bp=document.querySelector('.eqp-btn[data-p="passado"]'); if(bp) bp.textContent='⏪ Mês passado ('+mPas+')';
   document.querySelectorAll('.eqp-btn').forEach(function(b){ b.classList.toggle('active', b.dataset.p===EQ_PERIODO); });
 }
 function setEqPeriodo(v){
-  EQ_PERIODO = v==='tudo' ? 'tudo' : 'mes';
+  EQ_PERIODO = (v==='tudo'||v==='passado') ? v : 'mes';
   try{ localStorage.setItem('eq_periodo_ui', EQ_PERIODO); }catch(e){}
   aplicarPeriodoEq();
   if(RAW_TASKS && RAW_TASKS.length) renderEquipe(ALL_TASKS);
@@ -1882,7 +1892,7 @@ function renderMembers(){
       + '</div>'
       + '<div class="mc-bar-wrap">'
       +   '<div class="mc-bar"><div class="mc-bar-fill" style="width:'+pct+'%;background:'+bc+'"></div></div>'
-      +   '<div class="mc-pct" style="color:'+bc+'">'+pct+(EQ_PERIODO==='tudo'?'% concluído no total':'% concluído no mês')+'</div>'
+      +   '<div class="mc-pct" style="color:'+bc+'">'+pct+(EQ_PERIODO==='tudo'?'% concluído no total':'% concluído no ciclo')+'</div>'
       + '</div>'
       + taskRows
       + '</div>';
@@ -5949,7 +5959,7 @@ function perfClickup(c, ym){
   var mem = MEMBERS[c.cuId], ini = new Date(+ym.slice(0,4), +ym.slice(5,7)-1, 1).getTime(), fim = new Date(+ym.slice(0,4), +ym.slice(5,7), 1).getTime();
   var feitas = 0, atras = 0, agora = Date.now();
   (mem.all || mem.tasks).forEach(function(t){
-    if(taskIsDone(t)){ var ts = taskDoneTs(t); if(ts>=ini && ts<fim) feitas++; }
+    if(taskIsDone(t)){ var cr = taskCreatedTs(t); if(cr>=ini && cr<fim) feitas++; }  // ciclo = mês de criação
     else if(t.due_date && +t.due_date < agora) atras++;
   });
   return { feitas:feitas, atras:atras, nome:mem.name };
